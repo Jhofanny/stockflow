@@ -2,7 +2,8 @@
 
 Jalankan:
     flask --app app init-db
-    flask --app app run --debug
+    flask --app app run
+Mode debug hanya untuk pengembangan lokal (FLASK_DEBUG=1).
 """
 from __future__ import annotations
 
@@ -27,6 +28,13 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 
 db = SQLAlchemy()
+
+# S-1: akun demo portofolio. Kredensial demo ini dipublikasikan (README /
+# halaman login) agar pengunjung bisa mencoba; datanya terpisah dari data
+# user lain dan di-reset tiap kali init-db dijalankan dengan --seed-demo.
+# Password bisa diganti lewat env DEMO_PASSWORD tanpa mengubah kode.
+DEMO_EMAIL = "demo@stockflow.local"
+DEMO_PASSWORD_DEFAULT = "Demo12345!"
 
 
 class User(db.Model):
@@ -94,15 +102,21 @@ def create_app(test_config=None):
         db_url = "postgresql://" + db_url[len("postgres://"):]
     if db_url.startswith("postgresql://"):
         db_url = db_url.replace("postgresql://", "postgresql+psycopg://", 1)
-    if os.getenv("RENDER") and not os.getenv("SECRET_KEY"):
-        raise RuntimeError("Atur environment variable SECRET_KEY sebelum deploy.")
+    # S-2: SECRET_KEY wajib dari environment (atau test_config saat tes).
+    # Tidak ada lagi fallback yang diketahui publik. Tanpa SECRET_KEY di
+    # environment, pakai secret acak per proses agar sesi tidak bisa
+    # dipalsukan — tapi sesi tidak bertahan antar restart, jadi deploy
+    # produksi wajib mengatur SECRET_KEY (lihat .env.example).
+    secret_key = os.getenv("SECRET_KEY") or (test_config or {}).get("SECRET_KEY")
+    if not secret_key:
+        secret_key = secrets.token_hex(32)
     app.config.update(
-        SECRET_KEY=os.getenv("SECRET_KEY", "LOCAL-DEV-ONLY-change-me-before-deploy"),
+        SECRET_KEY=secret_key,
         SQLALCHEMY_DATABASE_URI=db_url,
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=bool(os.getenv("RENDER")),
+        SESSION_COOKIE_SECURE=bool(os.getenv("RENDER") or os.getenv("FLASK_ENV") == "production"),
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
         MAX_CONTENT_LENGTH=1 * 1024 * 1024,
     )
@@ -115,6 +129,27 @@ def create_app(test_config=None):
         if "current_user" not in g:
             g.current_user = db.session.get(User, session["user_id"]) if session.get("user_id") else None
         return g.current_user
+
+    # S-3: rate limit login sederhana (in-memory). Batasan: reset saat
+    # restart dan tidak berbagi antar worker Gunicorn — menghambat brute
+    # force, bukan memblokir penuh.
+    login_attempts: dict[tuple[str, str], list[datetime]] = {}
+    LOGIN_MAX_ATTEMPTS = 5
+    LOGIN_WINDOW = timedelta(minutes=15)
+
+    def login_blocked(key):
+        now = datetime.now(timezone.utc)
+        attempts = [t for t in login_attempts.get(key, []) if now - t < LOGIN_WINDOW]
+        login_attempts[key] = attempts
+        return len(attempts) >= LOGIN_MAX_ATTEMPTS
+
+    def record_failed_login(key):
+        login_attempts.setdefault(key, []).append(datetime.now(timezone.utc))
+
+    def is_demo_user(user):
+        # S-1: akun demo dikenali dari emailnya; tidak ada kolom baru di DB
+        # agar deploy yang sudah ada tidak rusak (tanpa migrasi).
+        return user is not None and user.email == DEMO_EMAIL
 
     def login_required(view):
         @wraps(view)
@@ -140,6 +175,25 @@ def create_app(test_config=None):
             if not hmac.compare_digest(session["csrf_token"], submitted):
                 abort(400, description="Token keamanan tidak valid. Segarkan halaman dan ulangi.")
 
+    @app.after_request
+    def security_headers(response):
+        # S-3: header keamanan dasar. CSP opsi A: izinkan CDN tepercaya
+        # (Chart.js, Lucide, Google Fonts) agar grafik/ikon/font tetap jalan.
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer-when-downgrade"
+        if os.getenv("RENDER") or os.getenv("FLASK_ENV") == "production":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' https://cdn.jsdelivr.net https://unpkg.com; "
+            "style-src 'self' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "img-src 'self' data:; connect-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        )
+        return response
+
     @app.context_processor
     def inject_globals():
         return {"user": current_user(), "csrf_token": session.get("csrf_token", ""), "now": datetime.now(), "app_name": "StockFlow"}
@@ -151,14 +205,21 @@ def create_app(test_config=None):
         if request.method == "POST":
             email = request.form.get("email", "").strip().lower()
             password = request.form.get("password", "")
+            client_ip = (request.headers.get("X-Forwarded-For", "") or "").split(",")[0].strip() or (request.remote_addr or "")
+            attempt_key = (client_ip, email)
+            if login_blocked(attempt_key):
+                flash("Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit.", "danger")
+                return render_template("login.html", title="Masuk")
             account = User.query.filter_by(email=email).first()
             if account and check_password_hash(account.password_hash, password):
+                login_attempts.pop(attempt_key, None)
                 session.clear()
                 session["user_id"] = account.id
                 session["csrf_token"] = secrets.token_urlsafe(32)
                 session.permanent = True
                 flash("Selamat datang kembali!", "success")
                 return redirect(url_for("dashboard"))
+            record_failed_login(attempt_key)
             flash("Email atau password tidak sesuai.", "danger")
         return render_template("login.html", title="Masuk")
 
@@ -175,25 +236,45 @@ def create_app(test_config=None):
     def owner_movements():
         return StockMovement.query.filter_by(user_id=current_user().id)
 
+    def summarize_inventory(products, movements, *, days=30):
+        """Satu helper agregasi untuk dashboard/reports/categories (Ponytail)."""
+        cutoff = datetime.utcnow() - timedelta(days=days)
+        recent = [m for m in movements if m.created_at >= cutoff]
+        grouped = {}
+        for p in products:
+            item = grouped.setdefault(p.category, {"name": p.category, "products": 0, "stock": 0, "value": 0})
+            item["products"] += 1
+            item["stock"] += p.stock
+            item["value"] += p.stock * p.price
+        return {
+            "products": len(products),
+            "stock": sum(p.stock for p in products),
+            "low": sum(p.low_stock for p in products),
+            "transactions": len(recent),
+            "inventory_value": sum(p.price * p.stock for p in products),
+            "in_count": sum(m.quantity for m in recent if m.kind == "in"),
+            "out_count": sum(m.quantity for m in recent if m.kind == "out"),
+            "categories": sorted(grouped.values(), key=lambda a: a["name"]),
+        }
+
     @app.get("/")
     @login_required
     def dashboard():
         products = owner_products().all()
         product_ids = {p.id for p in products}
         movements = owner_movements().order_by(StockMovement.created_at.desc(), StockMovement.id.desc()).all()
-        cutoff = datetime.utcnow() - timedelta(days=30)
-        month_count = sum(m.created_at >= cutoff for m in movements)
+        summary = summarize_inventory(products, movements)
         low = sorted((p for p in products if p.low_stock), key=lambda p: (p.stock - p.min_stock, p.name))[:5]
-        counts = {"products": len(products), "stock": sum(p.stock for p in products), "low": sum(p.low_stock for p in products), "transactions": month_count}
+        counts = {"products": summary["products"], "stock": summary["stock"], "low": summary["low"], "transactions": summary["transactions"]}
         chart_dates = [(datetime.utcnow().date() - timedelta(days=x)) for x in range(13, -1, -1)]
-        incoming, outgoing = [], []
-        for day in chart_dates:
-            incoming.append(sum(m.quantity for m in movements if m.kind == "in" and m.created_at.date() == day and m.product_id in product_ids))
-            outgoing.append(sum(m.quantity for m in movements if m.kind == "out" and m.created_at.date() == day and m.product_id in product_ids))
-        categories = {}
-        for p in products:
-            categories[p.category] = categories.get(p.category, 0) + 1
-        chart = {"labels": [d.strftime("%d %b") for d in chart_dates], "incoming": incoming, "outgoing": outgoing, "categories": list(categories.keys()), "category_counts": list(categories.values())}
+        by_day = {}
+        for m in movements:
+            if m.product_id in product_ids and m.kind in ("in", "out"):
+                day_totals = by_day.setdefault(m.created_at.date(), {"in": 0, "out": 0})
+                day_totals[m.kind] += m.quantity
+        incoming = [by_day.get(day, {}).get("in", 0) for day in chart_dates]
+        outgoing = [by_day.get(day, {}).get("out", 0) for day in chart_dates]
+        chart = {"labels": [d.strftime("%d %b") for d in chart_dates], "incoming": incoming, "outgoing": outgoing, "categories": [c["name"] for c in summary["categories"]], "category_counts": [c["products"] for c in summary["categories"]]}
         return render_template("dashboard.html", title="Dashboard", active="dashboard", counts=counts, low_products=low, recent=movements[:5], chart=chart)
 
     @app.get("/products")
@@ -216,7 +297,7 @@ def create_app(test_config=None):
         category_options = sorted({p.category for p in owner_products().all()})
         return render_template("products.html", title="Produk", active="products", pagination=results, keyword=keyword, category=category, status=status, category_options=category_options)
 
-    def product_form_values(product=None):
+    def product_form_values():
         values = {
             "sku": request.form.get("sku", "").strip().upper(),
             "name": request.form.get("name", "").strip(),
@@ -263,7 +344,7 @@ def create_app(test_config=None):
         product = own_product(product_id)
         if request.method == "POST":
             try:
-                values = product_form_values(product)
+                values = product_form_values()
                 # Perubahan jumlah stok hanya boleh dilakukan lewat menu Stok Masuk/Keluar.
                 values.pop("stock")
                 for key, value in values.items():
@@ -282,6 +363,9 @@ def create_app(test_config=None):
     @login_required
     def product_archive(product_id):
         product = own_product(product_id)
+        if is_demo_user(current_user()):
+            flash("Akun demo tidak dapat mengarsipkan produk.", "warning")
+            return redirect(url_for("products"))
         product.active = False
         db.session.commit()
         flash("Produk diarsipkan. Riwayat transaksinya tetap tersimpan.", "success")
@@ -364,41 +448,42 @@ def create_app(test_config=None):
     @login_required
     def categories():
         data = owner_products().all()
-        grouped = {}
-        for p in data:
-            item = grouped.setdefault(p.category, {"name": p.category, "products": 0, "stock": 0, "value": 0})
-            item["products"] += 1
-            item["stock"] += p.stock
-            item["value"] += p.stock * p.price
-        return render_template("categories.html", title="Kategori Produk", active="categories", categories=sorted(grouped.values(), key=lambda a: a["name"]))
+        grouped = summarize_inventory(data, [])["categories"]
+        return render_template("categories.html", title="Kategori Produk", active="categories", categories=grouped)
 
     @app.get("/reports")
     @login_required
     def reports():
         products = owner_products().all()
         movements = owner_movements().all()
-        cutoff = datetime.utcnow() - timedelta(days=30)
-        recent = [m for m in movements if m.created_at >= cutoff]
-        stats = {"inventory_value": sum(p.price * p.stock for p in products), "in_count": sum(m.quantity for m in recent if m.kind == "in"), "out_count": sum(m.quantity for m in recent if m.kind == "out"), "low": sum(p.low_stock for p in products)}
+        summary = summarize_inventory(products, movements)
+        stats = {"inventory_value": summary["inventory_value"], "in_count": summary["in_count"], "out_count": summary["out_count"], "low": summary["low"]}
         top = sorted(products, key=lambda p: p.price * p.stock, reverse=True)[:6]
         return render_template("reports.html", title="Laporan", active="reports", stats=stats, top=top)
 
     @app.cli.command("init-db")
     @click.option("--no-seed", is_flag=True, help="Buat tabel tanpa menambah data demo.")
-    def init_db(no_seed):
-        """Membuat tabel dan data demo; tidak menghapus data lama."""
+    @click.option("--seed-demo", is_flag=True, help="Buat/reset data demo (juga bila SEED_DEMO=true).")
+    def init_db(no_seed, seed_demo):
+        """Membuat tabel; data demo hanya bila diminta (tidak menghapus data user lain)."""
         db.create_all()
-        if no_seed:
+        seed = (seed_demo or os.getenv("SEED_DEMO", "").lower() == "true") and not no_seed
+        if not seed:
             click.echo("Tabel database berhasil dibuat (tanpa data demo).")
             return
-        demo_email = "demo@stockflow.local"
+        demo_email = DEMO_EMAIL
+        demo_password = os.getenv("DEMO_PASSWORD", DEMO_PASSWORD_DEFAULT)
         demo = User.query.filter_by(email=demo_email).first()
         if demo:
-            click.echo("Database sudah siap. Akun demo sudah tersedia; data lama tidak dihapus.")
-            return
-        demo = User(name="Admin Demo", email=demo_email, password_hash=generate_password_hash("Demo12345!"))
-        db.session.add(demo)
-        db.session.flush()
+            # Reset otomatis data demo: hapus produk & riwayat demo lama,
+            # lalu seed ulang contoh. Data user lain tidak disentuh.
+            StockMovement.query.filter_by(user_id=demo.id).delete()
+            Product.query.filter_by(user_id=demo.id).delete()
+            db.session.flush()
+        else:
+            demo = User(name="Admin Demo", email=demo_email, password_hash=generate_password_hash(demo_password))
+            db.session.add(demo)
+            db.session.flush()
         examples = [
             ("KNP-R9", "Knalpot Racing R9", "Knalpot", 1750000, 15, 5),
             ("SPN-CNC", "Spion CNC Universal", "Spion", 250000, 3, 5),
@@ -418,7 +503,10 @@ def create_app(test_config=None):
             db.session.add(StockMovement(user_id=demo.id, product_id=product.id, kind="out", quantity=3, before_stock=stock + 3, after_stock=stock, note="Penjualan contoh", created_at=now - timedelta(days=(idx % 7) + 1)))
         db.session.commit()
         click.echo("Database dan data demo berhasil dibuat.")
-        click.echo("Login: demo@stockflow.local / Demo12345! (hanya untuk demo)")
+        if demo_password == DEMO_PASSWORD_DEFAULT:
+            click.echo("Login: demo@stockflow.local / Demo12345! (hanya untuk demo)")
+        else:
+            click.echo("Login demo memakai DEMO_PASSWORD dari environment.")
 
     @app.errorhandler(400)
     def bad_request(err):
@@ -434,4 +522,5 @@ def create_app(test_config=None):
 app = create_app()
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    # S-4: debug hanya bila FLASK_DEBUG=1 (lokal). Jangan pernah di deploy.
+    app.run(debug=os.getenv("FLASK_DEBUG", "") == "1")

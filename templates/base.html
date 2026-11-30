@@ -24,13 +24,13 @@
       <img src="{{ url_for('static', filename='img/logo.svg') }}" width="38" height="38" alt="">
       <span>Stock<span>Flow</span></span>
     </a>
-    <div class="sidebar-group-label">MENU UTAMA</div>
+    <div class="sidebar-group-label">Menu utama</div>
     <nav class="side-nav" aria-label="Navigasi utama">
       <a class="nav-link {{ 'active' if active == 'dashboard' else '' }}" href="{{ url_for('dashboard') }}"><i data-lucide="layout-dashboard"></i> Dashboard</a>
       <a class="nav-link {{ 'active' if active == 'products' else '' }}" href="{{ url_for('products') }}"><i data-lucide="package"></i> Produk</a>
       <a class="nav-link {{ 'active' if active == 'categories' else '' }}" href="{{ url_for('categories') }}"><i data-lucide="layers-3"></i> Kategori</a>
     </nav>
-    <div class="sidebar-group-label sidebar-second">INVENTARIS</div>
+    <div class="sidebar-group-label sidebar-second">Inventaris</div>
     <nav class="side-nav" aria-label="Navigasi stok">
       <a class="nav-link {{ 'active' if active == 'stock-in' else '' }}" href="{{ url_for('stock_form', kind='in') }}"><i data-lucide="package-plus"></i> Stok Masuk</a>
       <a class="nav-link {{ 'active' if active == 'stock-out' else '' }}" href="{{ url_for('stock_form', kind='out') }}"><i data-lucide="package-minus"></i> Stok Keluar</a>
@@ -39,9 +39,8 @@
     </nav>
     <div class="sidebar-grow"></div>
     <div class="sidebar-promo">
-      <div class="promo-symbol"><i data-lucide="rocket"></i></div>
-      <strong>Kelola stok lebih cerdas.</strong>
-      <p>Satu dashboard untuk inventaris yang lebih tertata.</p>
+      <strong>Stok menipis perlu restock.</strong>
+      <p>Periksa produk dengan stok di bawah batas minimum.</p>
       <span>STOCKFLOW v1.0</span>
     </div>
     <div class="sidebar-bottom"><span class="online-dot"></span> Demo workspace</div>

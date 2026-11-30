@@ -2,6 +2,7 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from werkzeug.security import generate_password_hash
 from app import create_app, db, Product, StockMovement, User
@@ -130,6 +131,46 @@ class StockFlowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"text/csv", response.content_type.encode())
         self.assertIn(b"SKU-001", response.data)
+
+    def test_security_headers_present(self):
+        self.login()
+        response = self.client.get("/")
+        self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+        csp = response.headers.get("Content-Security-Policy", "")
+        self.assertIn("cdn.jsdelivr.net", csp)
+        self.assertIn("fonts.googleapis.com", csp)
+        self.assertIn("unpkg.com", csp)
+
+    def test_login_rate_limit_blocks_after_five_failures(self):
+        self.client.get("/login")
+        for _ in range(5):
+            self.client.post("/login", data={"email": "unit@example.com", "password": "wrong", "csrf_token": self.csrf()})
+        response = self.client.post("/login", data={"email": "unit@example.com", "password": "secret123", "csrf_token": self.csrf()})
+        self.assertIn(b"Terlalu banyak", response.data)
+        self.assertEqual(self.client.get("/").status_code, 302)
+
+    def test_secret_key_is_not_the_known_fallback(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            other = create_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite://"})
+            self.assertNotEqual(other.config["SECRET_KEY"], "LOCAL-DEV-ONLY-change-me-before-deploy")
+            self.assertEqual(len(other.config["SECRET_KEY"]), 64)
+
+    def test_demo_cannot_archive(self):
+        with self.app.app_context():
+            demo = User(email="demo@stockflow.local", name="Admin Demo", password_hash=generate_password_hash("Demo12345!"))
+            db.session.add(demo)
+            db.session.commit()
+            demo_id = demo.id
+        self.client.get("/login")
+        self.client.post("/login", data={"email": "demo@stockflow.local", "password": "Demo12345!", "csrf_token": self.csrf()}, follow_redirects=True)
+        self.add_product(stock=10)
+        with self.app.app_context():
+            product_id = Product.query.filter_by(user_id=demo_id).first().id
+        response = self.client.post(f"/products/{product_id}/archive", data={"csrf_token": self.csrf()}, follow_redirects=True)
+        self.assertIn(b"tidak dapat mengarsipkan", response.data)
+        with self.app.app_context():
+            self.assertTrue(db.session.get(Product, product_id).active)
 
     def test_filter_products(self):
         self.login()
