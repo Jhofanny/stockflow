@@ -31,11 +31,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelector('[data-toggle-password]')?.addEventListener('click', () => {
     const field = document.querySelector('#password'); if (field) field.type = field.type === 'password' ? 'text' : 'password';
   });
-  document.querySelector('#fillDemo')?.addEventListener('click', () => {
-    const email = document.querySelector('#email'), password = document.querySelector('#password');
-    if (email) email.value = 'demo@stockflow.local';
-    if (password) password.value = 'Demo12345!';
-  });
 
   const chartNode = document.querySelector('#chartData');
   if (!chartNode) return;

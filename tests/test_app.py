@@ -204,6 +204,54 @@ class StockFlowTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertNotEqual(calls[0], "")
 
+    def post_demo_login(self):
+        self.client.get("/login")
+        return self.client.post("/login/demo", data={"csrf_token": self.csrf()})
+
+    def test_login_page_shows_no_demo_credentials(self):
+        response = self.client.get("/login")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Masuk sebagai Demo", response.data)
+        self.assertNotIn(b"Demo12345!", response.data)
+        self.assertNotIn(b"demo@stockflow.local", response.data)
+        self.assertNotIn("Akun Demo".encode(), response.data)
+
+    def test_demo_login_button_logs_in_without_password(self):
+        with self.app.app_context():
+            demo = User(email="demo@stockflow.local", name="Admin Demo", password_hash=generate_password_hash("Demo12345!"))
+            db.session.add(demo)
+            db.session.commit()
+        response = self.post_demo_login()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, "/")
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+
+    def test_demo_login_requires_csrf_token(self):
+        response = self.client.post("/login/demo", data={})
+        self.assertEqual(response.status_code, 400)
+
+    def test_demo_login_get_not_allowed(self):
+        response = self.client.get("/login/demo")
+        self.assertEqual(response.status_code, 405)
+
+    def test_demo_login_without_demo_account(self):
+        response = self.post_demo_login()
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login", response.location)
+        self.assertEqual(self.client.get("/").status_code, 302)
+
+    def test_demo_login_blocked_by_rate_limit(self):
+        self.client.get("/login")
+        for _ in range(5):
+            self.client.post("/login", data={"email": "demo@stockflow.local", "password": "wrong", "csrf_token": self.csrf()})
+        response = self.post_demo_login()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, "/login")
+        response = self.client.get("/login")
+        self.assertIn(b"Terlalu banyak", response.data)
+        self.assertEqual(self.client.get("/").status_code, 302)
+
     def test_secret_key_is_not_the_known_fallback(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             other = create_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite://"})

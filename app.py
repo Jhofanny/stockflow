@@ -278,6 +278,36 @@ def create_app(test_config=None):
             flash("Email atau password tidak sesuai.", "danger")
         return render_template("login.html", title="Masuk")
 
+    @app.post("/login/demo")
+    def login_demo():
+        # Login demo di sisi server, pola yang sama seperti KasirKu:
+        # password demo tidak pernah dikirim ke browser — dulu tampil
+        # sebagai teks di halaman login. Route ini hanya bisa masuk
+        # sebagai akun demo (DEMO_EMAIL); akun lain tidak bisa lewat sini.
+        if current_user() is not None:
+            return redirect(url_for("dashboard"))
+        # IP dari request.remote_addr (sudah diproses ProxyFix, sama
+        # seperti login biasa). Jangan pernah baca elemen pertama
+        # X-Forwarded-For — itu bisa dipalsukan klien untuk
+        # mem-bypass rate limit (temuan pentest #1).
+        client_ip = request.remote_addr or ""
+        attempt_key = (client_ip, DEMO_EMAIL)
+        if login_blocked(attempt_key):
+            flash("Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit.", "danger")
+            return redirect(url_for("login"))
+        demo = User.query.filter_by(email=DEMO_EMAIL).first()
+        if demo is None:
+            record_failed_login(attempt_key)
+            flash("Akun demo belum dibuat.", "danger")
+            return redirect(url_for("login"))
+        clear_failed_logins(attempt_key)
+        session.clear()
+        session["user_id"] = demo.id
+        session["csrf_token"] = secrets.token_urlsafe(32)
+        session.permanent = True
+        flash("Selamat datang di demo StockFlow!", "success")
+        return redirect(url_for("dashboard"))
+
     @app.post("/logout")
     @login_required
     def logout():
