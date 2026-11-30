@@ -137,10 +137,15 @@ class StockFlowTests(unittest.TestCase):
         response = self.client.get("/")
         self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
         self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(response.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin")
         csp = response.headers.get("Content-Security-Policy", "")
         self.assertIn("cdn.jsdelivr.net", csp)
         self.assertIn("fonts.googleapis.com", csp)
-        self.assertIn("unpkg.com", csp)
+        # unpkg dipersempit ke path Lucide yang dipakai, bukan seluruh host.
+        self.assertIn("https://unpkg.com/lucide@0.468.0/", csp)
+        self.assertNotIn("https://unpkg.com;", csp)
+        self.assertIn("object-src 'none'", csp)
+        self.assertIn("upgrade-insecure-requests", csp)
 
     def test_login_rate_limit_blocks_after_five_failures(self):
         self.client.get("/login")
@@ -149,6 +154,55 @@ class StockFlowTests(unittest.TestCase):
         response = self.client.post("/login", data={"email": "unit@example.com", "password": "secret123", "csrf_token": self.csrf()})
         self.assertIn(b"Terlalu banyak", response.data)
         self.assertEqual(self.client.get("/").status_code, 302)
+
+    def test_login_rate_limit_cannot_be_bypassed_with_spoofed_xff(self):
+        # Penyerang memutar nilai pertama X-Forwarded-For; Nginx menambahkan
+        # IP asli di akhir header, jadi kunci rate limit harus IP terakhir.
+        self.client.get("/login")
+        for n in range(1, 6):
+            self.client.post("/login", data={"email": "unit@example.com", "password": "wrong", "csrf_token": self.csrf()},
+                             headers={"X-Forwarded-For": f"198.51.100.{n}, 127.0.0.1"})
+        response = self.client.post("/login", data={"email": "unit@example.com", "password": "secret123", "csrf_token": self.csrf()},
+                                    headers={"X-Forwarded-For": "198.51.100.99, 127.0.0.1"})
+        self.assertIn(b"Terlalu banyak", response.data)
+        self.assertEqual(self.client.get("/").status_code, 302)
+
+    def test_login_rate_limit_shared_across_app_instances(self):
+        # Rate limit tersimpan di DB, jadi berlaku antar worker Gunicorn:
+        # instance aplikasi kedua (DB yang sama) harus melihat blokirnya.
+        from app import create_app as make_app
+        self.client.get("/login")
+        for _ in range(5):
+            self.client.post("/login", data={"email": "unit@example.com", "password": "wrong", "csrf_token": self.csrf()})
+        other = make_app({
+            "TESTING": True,
+            "SECRET_KEY": "test-secret",
+            "SQLALCHEMY_DATABASE_URI": self.app.config["SQLALCHEMY_DATABASE_URI"],
+        })
+        with other.app_context():
+            db.create_all()
+        client2 = other.test_client()
+        client2.get("/login")
+        with client2.session_transaction() as state:
+            token = state["csrf_token"]
+        response = client2.post("/login", data={"email": "unit@example.com", "password": "secret123", "csrf_token": token})
+        self.assertIn(b"Terlalu banyak", response.data)
+
+    def test_unknown_email_still_runs_password_check(self):
+        # Timing: email tak dikenal harus tetap menjalani check_password_hash
+        # (terhadap hash dummy) agar waktunya sama dengan email terdaftar.
+        import app as app_module
+        calls = []
+
+        def spy(password_hash, password):
+            calls.append(password_hash)
+            return False
+
+        with mock.patch.object(app_module, "check_password_hash", spy):
+            self.client.get("/login")
+            self.client.post("/login", data={"email": "tidak-ada@example.com", "password": "apapun", "csrf_token": self.csrf()})
+        self.assertEqual(len(calls), 1)
+        self.assertNotEqual(calls[0], "")
 
     def test_secret_key_is_not_the_known_fallback(self):
         with mock.patch.dict(os.environ, {}, clear=True):
