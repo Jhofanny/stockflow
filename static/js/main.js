@@ -41,7 +41,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!chartNode) return;
   let chartData;
   try { chartData = JSON.parse(chartNode.textContent); } catch (_) { return; }
-  const colors = ['#3f7bf4', '#9564f5', '#20b970', '#f6a024', '#c7d0e4', '#ef6882', '#18a6ca'];
+  const colors = ['#17203a', '#475569', '#94a3b8', '#d97706', '#cbd5e1', '#64748b', '#e2e8f0'];
   const legend = document.querySelector('#categoryLegend');
   const total = (chartData.category_counts || []).reduce((sum, n) => sum + n, 0);
   if (legend) {
@@ -60,11 +60,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const stock = document.getElementById('stockChart');
     if (stock) {
       const ctx = stock.getContext('2d');
-      const grad = ctx.createLinearGradient(0, 0, 0, 230); grad.addColorStop(0, '#4f89fa45'); grad.addColorStop(1, '#4f89fa00');
       new Chart(stock, { type: 'line', data: { labels: chartData.labels, datasets: [
-        {label:'Stok Masuk',data:chartData.incoming,borderColor:'#3f7bf4',backgroundColor:grad,borderWidth:2.5,tension:.42,pointRadius:2,pointHoverRadius:5,fill:true},
-        {label:'Stok Keluar',data:chartData.outgoing,borderColor:'#ed8a1b',backgroundColor:'#ed8a1b11',borderWidth:2.5,tension:.42,pointRadius:2,pointHoverRadius:5,fill:true}
-      ]}, options: {responsive:true,maintainAspectRatio:false,interaction:{intersect:false,mode:'index'},plugins:{legend:{display:false},tooltip:{backgroundColor:'#152449',padding:12,titleFont:{size:10},bodyFont:{size:11}}},scales:{x:{grid:{display:false},border:{display:false},ticks:{color:'#98a5bb',font:{size:9},maxTicksLimit:7}},y:{beginAtZero:true,border:{display:false},grid:{color:'#ecf0f7'},ticks:{color:'#98a5bb',font:{size:9},precision:0}}}} });
+        {label:'Stok Masuk',data:chartData.incoming,borderColor:'#17203a',backgroundColor:'rgba(23,32,58,.06)',borderWidth:2.5,tension:.42,pointRadius:2,pointHoverRadius:5,fill:true},
+        {label:'Stok Keluar',data:chartData.outgoing,borderColor:'#d97706',backgroundColor:'rgba(217,119,6,.06)',borderWidth:2.5,tension:.42,pointRadius:2,pointHoverRadius:5,fill:true}
+      ]}, options: {responsive:true,maintainAspectRatio:false,interaction:{intersect:false,mode:'index'},plugins:{legend:{display:false},tooltip:{backgroundColor:'#17203a',padding:12,titleFont:{size:10},bodyFont:{size:11}}},scales:{x:{grid:{display:false},border:{display:false},ticks:{color:'#6b7280',font:{size:9},maxTicksLimit:7}},y:{beginAtZero:true,border:{display:false},grid:{color:'#ececea'},ticks:{color:'#6b7280',font:{size:9},precision:0}}}} });
     }
     const cat = document.getElementById('categoryChart');
     if (cat) new Chart(cat, {type:'doughnut',data:{labels:chartData.categories.length?chartData.categories:['Belum ada data'],datasets:[{data:chartData.category_counts.length?chartData.category_counts:[1],backgroundColor:chartData.categories.length?colors:['#e2e8f0'],borderWidth:0,hoverOffset:3,spacing:1}]},options:{responsive:true,maintainAspectRatio:false,cutout:'75%',plugins:{legend:{display:false},tooltip:{enabled:chartData.categories.length>0}}}});

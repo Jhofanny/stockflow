@@ -2,14 +2,14 @@
 {% block extra_head %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>{% endblock %}
 {% block content %}
 <section class="page-heading dashboard-heading">
-  <div><div class="eyebrow">Dashboard</div><h1>Dashboard</h1><p>Pantau inventaris dan pergerakan barang dalam satu tempat.</p></div>
+  <div><h1>Dashboard</h1><p>Pantau inventaris dan pergerakan barang dalam satu tempat.</p></div>
   <div class="heading-actions"><span class="period-pill"><i data-lucide="calendar-days"></i> 30 hari terakhir</span><a href="{{ url_for('product_new') }}" class="btn btn-primary"><i data-lucide="plus"></i> Tambah Produk</a></div>
 </section>
 <div class="kpi-grid">
-  <article class="kpi-card blue"><div class="kpi-top"><span class="kpi-icon"><i data-lucide="package"></i></span><span class="kpi-tag">Inventaris</span></div><p>Total Produk</p><div class="kpi-value">{{ counts.products }} <span>jenis barang</span></div></article>
-  <article class="kpi-card green"><div class="kpi-top"><span class="kpi-icon"><i data-lucide="boxes"></i></span><span class="kpi-tag">Aktif</span></div><p>Total Stok</p><div class="kpi-value">{{ '{:,}'.format(counts.stock).replace(',', '.') }} <span>unit</span></div></article>
-  <article class="kpi-card orange"><div class="kpi-top"><span class="kpi-icon"><i data-lucide="triangle-alert"></i></span><span class="kpi-tag">Perlu perhatian</span></div><p>Stok Menipis</p><div class="kpi-value">{{ counts.low }} <span>produk</span></div></article>
-  <article class="kpi-card purple"><div class="kpi-top"><span class="kpi-icon"><i data-lucide="arrow-left-right"></i></span><span class="kpi-tag">30 hari</span></div><p>Transaksi</p><div class="kpi-value">{{ counts.transactions }} <span>aktivitas</span></div></article>
+  <article class="kpi-card"><div class="kpi-top"><span class="kpi-icon"><i data-lucide="package"></i></span><span class="kpi-tag">Inventaris</span></div><p>Total Produk</p><div class="kpi-value">{{ counts.products }} <span>jenis barang</span></div></article>
+  <article class="kpi-card"><div class="kpi-top"><span class="kpi-icon"><i data-lucide="boxes"></i></span><span class="kpi-tag">Aktif</span></div><p>Total Stok</p><div class="kpi-value">{{ '{:,}'.format(counts.stock).replace(',', '.') }} <span>unit</span></div></article>
+  <article class="kpi-card"><div class="kpi-top"><span class="kpi-icon"><i data-lucide="triangle-alert"></i></span><span class="kpi-tag">Perlu perhatian</span></div><p>Stok Menipis</p><div class="kpi-value">{{ counts.low }} <span>produk</span></div></article>
+  <article class="kpi-card"><div class="kpi-top"><span class="kpi-icon"><i data-lucide="arrow-left-right"></i></span><span class="kpi-tag">30 hari</span></div><p>Transaksi</p><div class="kpi-value">{{ counts.transactions }} <span>aktivitas</span></div></article>
 </div>
 <div class="dashboard-grid">
   <section class="panel chart-panel"><div class="panel-head"><div><h2>Pergerakan Stok</h2><p>Aktivitas stok masuk & keluar selama 14 hari</p></div><div class="chart-legend"><span><b class="dot blue-dot"></b>Masuk</span><span><b class="dot warning-dot"></b>Keluar</span></div></div><div class="chart-wrap"><canvas id="stockChart" aria-label="Grafik pergerakan stok masuk dan keluar" role="img"></canvas><div class="chart-fallback" id="stockChartFallback" hidden>Grafik memerlukan koneksi internet untuk memuat Chart.js. Data transaksi tetap dapat dilihat di bawah.</div></div></section>
