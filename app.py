@@ -24,6 +24,7 @@ from flask import (
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -65,6 +66,16 @@ class Product(db.Model):
     @property
     def low_stock(self):
         return self.stock <= self.min_stock
+
+
+class LoginAttempt(db.Model):
+    """Satu baris per percobaan login gagal. Disimpan di DB (bukan memori)
+    agar rate limit berlaku sama di semua worker Gunicorn dan bertahan
+    saat service restart (temuan pentest #2)."""
+    id = db.Column(db.Integer, primary_key=True)
+    ip = db.Column(db.String(45), nullable=False, index=True)
+    email = db.Column(db.String(200), nullable=False, index=True)
+    attempted_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 
 class StockMovement(db.Model):
@@ -131,27 +142,50 @@ def create_app(test_config=None):
         app.config.update(test_config)
     db.init_app(app)
     app.jinja_env.filters["rupiah"] = rupiah
+    # Di balik Nginx (reverse proxy), IP pengunjung asli ada di
+    # X-Forwarded-For; ProxyFix x_for=1 mengambil nilai TERAKHIR yang
+    # ditambahkan Nginx, bukan nilai pertama yang bisa dipalsukan klien
+    # (temuan pentest #1: rate limit bisa di-bypass total via XFF palsu).
+    # Tanpa ini remote_addr selalu 127.0.0.1 dan rate limit login
+    # mengunci semua orang sekaligus.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 
     def current_user():
         if "current_user" not in g:
             g.current_user = db.session.get(User, session["user_id"]) if session.get("user_id") else None
         return g.current_user
 
-    # S-3: rate limit login sederhana (in-memory). Batasan: reset saat
-    # restart dan tidak berbagi antar worker Gunicorn — menghambat brute
-    # force, bukan memblokir penuh.
-    login_attempts: dict[tuple[str, str], list[datetime]] = {}
+    # S-3: rate limit login tersimpan di DB (tabel login_attempt) agar
+    # berlaku sama di semua worker Gunicorn dan bertahan saat restart
+    # (temuan pentest #2: state in-memory membuat batas efektif 10, bukan 5).
     LOGIN_MAX_ATTEMPTS = 5
     LOGIN_WINDOW = timedelta(minutes=15)
 
     def login_blocked(key):
-        now = datetime.now(timezone.utc)
-        attempts = [t for t in login_attempts.get(key, []) if now - t < LOGIN_WINDOW]
-        login_attempts[key] = attempts
-        return len(attempts) >= LOGIN_MAX_ATTEMPTS
+        ip, email = key
+        cutoff = datetime.utcnow() - LOGIN_WINDOW
+        count = LoginAttempt.query.filter(
+            LoginAttempt.ip == ip,
+            LoginAttempt.email == email,
+            LoginAttempt.attempted_at >= cutoff,
+        ).count()
+        return count >= LOGIN_MAX_ATTEMPTS
 
     def record_failed_login(key):
-        login_attempts.setdefault(key, []).append(datetime.now(timezone.utc))
+        ip, email = key
+        cutoff = datetime.utcnow() - LOGIN_WINDOW
+        LoginAttempt.query.filter(LoginAttempt.attempted_at < cutoff).delete()
+        db.session.add(LoginAttempt(ip=ip, email=email))
+        db.session.commit()
+
+    def clear_failed_logins(key):
+        ip, email = key
+        LoginAttempt.query.filter_by(ip=ip, email=email).delete()
+        db.session.commit()
+
+    # Hash dummy untuk menyamakan waktu login saat email tidak ditemukan
+    # (temuan pentest #3: timing membocorkan email terdaftar atau tidak).
+    dummy_password_hash = {"value": None}
 
     def is_demo_user(user):
         # S-1: akun demo dikenali dari emailnya; tidak ada kolom baru di DB
@@ -188,16 +222,20 @@ def create_app(test_config=None):
         # (Chart.js, Lucide, Google Fonts) agar grafik/ikon/font tetap jalan.
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer-when-downgrade"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         if os.getenv("RENDER") or os.getenv("FLASK_ENV") == "production":
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        # CSP dipersempit ke path CDN yang benar-benar dipakai (temuan
+        # pentest #5: dulu seluruh host unpkg.com diizinkan).
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' https://cdn.jsdelivr.net https://unpkg.com; "
+            "script-src 'self' https://cdn.jsdelivr.net/npm/chart.js@4.4.7/ https://unpkg.com/lucide@0.468.0/; "
             "style-src 'self' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com; "
             "img-src 'self' data:; connect-src 'self'; "
-            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+            "object-src 'none'; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; "
+            "upgrade-insecure-requests"
         )
         return response
 
@@ -212,14 +250,24 @@ def create_app(test_config=None):
         if request.method == "POST":
             email = request.form.get("email", "").strip().lower()
             password = request.form.get("password", "")
-            client_ip = (request.headers.get("X-Forwarded-For", "") or "").split(",")[0].strip() or (request.remote_addr or "")
+            # IP dari request.remote_addr (sudah diproses ProxyFix: nilai
+            # terakhir X-Forwarded-For yang ditambahkan Nginx). Jangan
+            # pernah baca elemen pertama X-Forwarded-For — itu bisa
+            # dipalsukan klien untuk mem-bypass rate limit.
+            client_ip = request.remote_addr or ""
             attempt_key = (client_ip, email)
             if login_blocked(attempt_key):
                 flash("Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit.", "danger")
                 return render_template("login.html", title="Masuk")
             account = User.query.filter_by(email=email).first()
-            if account and check_password_hash(account.password_hash, password):
-                login_attempts.pop(attempt_key, None)
+            if account is None:
+                # Samakan waktu respons dengan email terdaftar: tetap
+                # jalankan check_password_hash terhadap hash dummy.
+                if dummy_password_hash["value"] is None:
+                    dummy_password_hash["value"] = generate_password_hash(secrets.token_hex(16))
+                check_password_hash(dummy_password_hash["value"], password)
+            if account is not None and check_password_hash(account.password_hash, password):
+                clear_failed_logins(attempt_key)
                 session.clear()
                 session["user_id"] = account.id
                 session["csrf_token"] = secrets.token_urlsafe(32)
