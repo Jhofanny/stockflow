@@ -55,7 +55,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }));
   }
   function renderCharts() {
-    if (!window.Chart) { const fallback = document.querySelector('#stockChartFallback'); if (fallback) fallback.hidden = false; return; }
+    if (!window.Chart) { const stockCanvas = document.getElementById('stockChart'); if (stockCanvas) stockCanvas.hidden = true; const fallback = document.querySelector('#stockChartFallback'); if (fallback) fallback.hidden = false; return; }
     window.Chart.defaults.font.family = "'Plus Jakarta Sans', system-ui, sans-serif";
     const stock = document.getElementById('stockChart');
     if (stock) {
