@@ -116,7 +116,10 @@ def create_app(test_config=None):
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=bool(os.getenv("RENDER") or os.getenv("FLASK_ENV") == "production"),
+        # Secure cookie hanya jika HTTPS benar-benar dipakai (RENDER atau
+        # SESSION_COOKIE_SECURE=1). Di HTTP biasa cookie Secure tidak pernah
+        # dikirim balik browser, sehingga session/CSRF hilang dan login 400.
+        SESSION_COOKIE_SECURE=bool(os.getenv("RENDER") or os.getenv("SESSION_COOKIE_SECURE") == "1"),
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
         MAX_CONTENT_LENGTH=1 * 1024 * 1024,
     )
