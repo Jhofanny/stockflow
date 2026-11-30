@@ -35,6 +35,10 @@ db = SQLAlchemy()
 # Password bisa diganti lewat env DEMO_PASSWORD tanpa mengubah kode.
 DEMO_EMAIL = "demo@stockflow.local"
 DEMO_PASSWORD_DEFAULT = "Demo12345!"
+DEMO_MAX_PRODUCTS = 20
+DEMO_MAX_MOVEMENTS = 50
+DEMO_PRODUCT_LIMIT_MESSAGE = "Akun demo maksimal 20 produk. Data demo direset otomatis setiap hari jam 03:00 WIB."
+DEMO_MOVEMENT_LIMIT_MESSAGE = "Akun demo maksimal 50 transaksi. Data demo direset otomatis setiap hari jam 03:00 WIB."
 
 
 class User(db.Model):
@@ -325,6 +329,8 @@ def create_app(test_config=None):
     def product_new():
         if request.method == "POST":
             try:
+                if is_demo_user(current_user()) and Product.query.filter_by(user_id=current_user().id).count() >= DEMO_MAX_PRODUCTS:
+                    raise ValueError(DEMO_PRODUCT_LIMIT_MESSAGE)
                 values = product_form_values()
                 record = Product(user_id=current_user().id, **values)
                 db.session.add(record)
@@ -383,6 +389,8 @@ def create_app(test_config=None):
         default_product = request.args.get("product", type=int)
         if request.method == "POST":
             try:
+                if is_demo_user(current_user()) and StockMovement.query.filter_by(user_id=current_user().id).count() >= DEMO_MAX_MOVEMENTS:
+                    raise ValueError(DEMO_MOVEMENT_LIMIT_MESSAGE)
                 product_id = parse_nonnegative(request.form.get("product_id"), "Produk", minimum=1)
                 quantity = parse_nonnegative(request.form.get("quantity"), "Jumlah", minimum=1)
                 note = request.form.get("note", "").strip()

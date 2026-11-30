@@ -156,6 +156,76 @@ class StockFlowTests(unittest.TestCase):
             self.assertNotEqual(other.config["SECRET_KEY"], "LOCAL-DEV-ONLY-change-me-before-deploy")
             self.assertEqual(len(other.config["SECRET_KEY"]), 64)
 
+    def login_as(self, email, password):
+        self.client.get("/login")
+        return self.client.post("/login", data={"email": email, "password": password, "csrf_token": self.csrf()}, follow_redirects=True)
+
+    def login_demo(self):
+        with self.app.app_context():
+            demo = User(email="demo@stockflow.local", name="Admin Demo", password_hash=generate_password_hash("Demo12345!"))
+            db.session.add(demo)
+            db.session.commit()
+            demo_id = demo.id
+        self.login_as("demo@stockflow.local", "Demo12345!")
+        return demo_id
+
+    def stock_move(self, kind, product_id, quantity=1):
+        return self.client.post(f"/stock/{kind}", data={
+            "csrf_token": self.csrf(), "product_id": str(product_id), "quantity": str(quantity), "note": ""
+        }, follow_redirects=True)
+
+    def test_demo_product_limit_20(self):
+        # Produk user lain tidak boleh dihitung ke batas demo.
+        with self.app.app_context():
+            for i in range(25):
+                db.session.add(Product(user_id=self.user_id, sku=f"OTHER-{i:03d}", name="Produk Lain", category="Lainnya", price=1000, stock=0, min_stock=5))
+            db.session.commit()
+        demo_id = self.login_demo()
+        for i in range(20):
+            response = self.add_product(sku=f"DEMO-{i:03d}", stock=0)
+            self.assertIn(b"berhasil ditambahkan", response.data)
+        response = self.add_product(sku="DEMO-021", stock=0)
+        self.assertIn(b"maksimal 20 produk", response.data)
+        with self.app.app_context():
+            self.assertEqual(Product.query.filter_by(user_id=demo_id).count(), 20)
+            self.assertEqual(Product.query.filter_by(user_id=self.user_id).count(), 25)
+
+    def test_demo_movement_limit_50(self):
+        # Riwayat user lain tidak boleh dihitung ke batas demo.
+        with self.app.app_context():
+            other = Product(user_id=self.user_id, sku="OTHER-001", name="Produk Lain", category="Lainnya", price=1000, stock=100, min_stock=5)
+            db.session.add(other)
+            db.session.flush()
+            for _ in range(60):
+                db.session.add(StockMovement(user_id=self.user_id, product_id=other.id, kind="in", quantity=1, before_stock=0, after_stock=1, note=""))
+            db.session.commit()
+        demo_id = self.login_demo()
+        self.add_product(sku="DEMO-001", stock=0)
+        with self.app.app_context():
+            product_id = Product.query.filter_by(user_id=demo_id).first().id
+        for _ in range(50):
+            response = self.stock_move("in", product_id, 1)
+            self.assertIn(b"berhasil disimpan", response.data)
+        response = self.stock_move("in", product_id, 1)
+        self.assertIn(b"maksimal 50 transaksi", response.data)
+        with self.app.app_context():
+            self.assertEqual(StockMovement.query.filter_by(user_id=demo_id).count(), 50)
+            self.assertEqual(db.session.get(Product, product_id).stock, 50)
+
+    def test_non_demo_can_exceed_demo_limits(self):
+        self.login()
+        for i in range(21):
+            response = self.add_product(sku=f"SKU-{i:03d}", stock=0)
+            self.assertIn(b"berhasil ditambahkan", response.data)
+        with self.app.app_context():
+            self.assertEqual(Product.query.filter_by(user_id=self.user_id).count(), 21)
+            product_id = Product.query.filter_by(user_id=self.user_id).first().id
+        for _ in range(51):
+            response = self.stock_move("in", product_id, 1)
+            self.assertIn(b"berhasil disimpan", response.data)
+        with self.app.app_context():
+            self.assertEqual(StockMovement.query.filter_by(user_id=self.user_id).count(), 51)
+
     def test_demo_cannot_archive(self):
         with self.app.app_context():
             demo = User(email="demo@stockflow.local", name="Admin Demo", password_hash=generate_password_hash("Demo12345!"))
