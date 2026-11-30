@@ -127,20 +127,20 @@ python -m pip install -r requirements.txt
 ### 4. Siapkan database dan data demo
 
 ```bash
-python -m flask --app app init-db
+python -m flask --app app init-db --seed-demo
 ```
 
-Perintah ini membuat tabel SQLite, akun demo, dan contoh produk. Data lama tidak dihapus jika akun demo sudah tersedia.
+Perintah ini membuat tabel SQLite. Dengan `--seed-demo` (atau `SEED_DEMO=true`), akun demo dan contoh produk dibuat — data demo lama di-reset, data user lain tidak disentuh. Tanpa flag itu, hanya tabel yang dibuat.
 
 ### 5. Jalankan aplikasi
 
 ```bash
-python -m flask --app app run --debug
+python -m flask --app app run
 ```
 
 Buka **[http://127.0.0.1:5000](http://127.0.0.1:5000)** di browser.
 
-Mode debug digunakan hanya saat pengembangan lokal. Untuk menjalankan aplikasi kembali setelah instalasi, aktifkan virtual environment dan jalankan perintah Flask pada langkah 5.
+Mode debug hanya untuk pengembangan lokal (`FLASK_DEBUG=1`) dan tidak boleh dipakai di deploy.
 
 ## Akun demo
 
@@ -149,7 +149,7 @@ Mode debug digunakan hanya saat pengembangan lokal. Untuk menjalankan aplikasi k
 | Email | `demo@stockflow.local` |
 | Password | `Demo12345!` |
 
-Akun demo dibuat saat menjalankan `init-db` dan hanya ditujukan untuk penggunaan dengan data fiktif.
+Akun demo dibuat saat menjalankan `init-db --seed-demo` dan hanya ditujukan untuk penggunaan dengan data fiktif. Data demo terpisah dari data user lain, di-reset otomatis tiap deploy, dan akun demo tidak dapat mengarsipkan produk. Login juga dibatasi 5 percobaan gagal per 15 menit per IP+email.
 
 ### Mencoba aplikasi
 
@@ -186,7 +186,6 @@ stockflow/
 ├── .gitignore
 ├── render.yaml             # Konfigurasi Render
 ├── start.sh                # Startup script untuk hosting
-├── PANDUAN_BELAJAR.md        # Dokumentasi pembelajaran
 └── README.md
 ```
 
@@ -208,7 +207,7 @@ StockFlow telah memiliki konfigurasi untuk deployment menggunakan Render dengan 
 
 Buat secret key dengan `python -c "import secrets; print(secrets.token_hex(32))"` dan simpan nilainya dalam pengaturan environment hosting. Jangan memasukkan kredensial asli ke source code atau repository.
 
-Script `start.sh` menyiapkan database dan data demo sebelum menjalankan Gunicorn. Gunakan PostgreSQL untuk penyimpanan persisten di hosting yang memiliki filesystem sementara.
+Script `start.sh` menyiapkan database dan me-reset data demo (`init-db --seed-demo`) sebelum menjalankan Gunicorn. Gunakan PostgreSQL untuk penyimpanan persisten di hosting yang memiliki filesystem sementara.
 
 **Batasan demo:** versi ini menggunakan akun demo bersama, tanpa registrasi publik. Jangan menyimpan data bisnis asli atau memakai akun demo publik untuk sistem produksi. Untuk penggunaan bisnis, diperlukan akun privat, konfigurasi keamanan yang lebih kuat, backup, dan pengujian deployment. Font, ikon, dan Chart.js menggunakan CDN.
 
@@ -220,9 +219,13 @@ Script `start.sh` menyiapkan database dan data demo sebelum menjalankan Gunicorn
 - [ ] Migrasi database dan CI dengan GitHub Actions.
 - [ ] Backup data dan notifikasi stok rendah.
 
-## Dokumentasi
+## Keamanan
 
-Lihat [Panduan Belajar](PANDUAN_BELAJAR.md) untuk penjelasan konsep Flask, database, struktur kode, dan latihan pengembangan aplikasi.
+- `SECRET_KEY` wajib dari environment (lihat `.env.example`); tidak ada lagi fallback yang diketahui publik.
+- Login dibatasi 5 percobaan gagal per 15 menit (in-memory; reset saat restart dan tidak berbagi antar worker, jadi hanya menghambat brute force).
+- Header keamanan: Content-Security-Policy (mengizinkan CDN tepercaya Chart.js, Lucide, dan Google Fonts), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, HSTS di produksi, dan cookie sesi aman di produksi.
+- Akun demo: data terpisah, reset otomatis tiap deploy, dan dibatasi (tidak bisa mengarsipkan produk).
+- CI di `.github/workflows/ci.yml` menjalankan `unittest` dan `pip-audit` di setiap push/PR; build gagal bila ada file `.env` atau database yang ikut ter-commit.
 
 ---
 
