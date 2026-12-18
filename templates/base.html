@@ -10,10 +10,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='20261218a') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='20261218b') }}">
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js" defer></script>
   {% block extra_head %}{% endblock %}
-  <script src="{{ url_for('static', filename='js/main.js', v='20261218a') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/main.js', v='20261218b') }}" defer></script>
 </head>
 <body class="{{ 'auth-page' if not user else 'app-page' }}">
 {% if user %}
@@ -43,7 +43,7 @@
       <p>Periksa produk dengan stok di bawah batas minimum.</p>
       <span>StockFlow v1.0</span>
     </div>
-    <div class="sidebar-bottom"><span class="online-dot"></span> Demo workspace</div>
+    <div class="sidebar-bottom"><span class="online-dot"></span> Live &middot; Demo workspace</div>
   </aside>
   <div class="main-panel">
     <header class="topbar">

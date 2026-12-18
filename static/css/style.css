@@ -375,3 +375,111 @@ html.dark { color-scheme: dark; --bg: #0c1328; --panel: #151e33; --text: #edf1fb
   .low-panel .item-cell { gap: 8px; }
   .mini-btn { padding: 6px 8px; }
 }
+
+/* ===== Ambient desktop (2026-12-18) — dashboard tetap hidup setelah entrance =====
+   Tenang tapi TERASA di PC: halo Live membesar, shimmer tipis menyapu header KPI
+   bergantian, garis aksen KPI/chart mengalir pelan, cincin aksen doughnut berputar
+   lambat, ikon KPI bernapas. Hanya transform/opacity/background-position —
+   angka, data chart, dan layout tidak bergerak. */
+@keyframes sf-live-halo {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(52,211,153,.55), 0 0 10px 2px rgba(52,211,153,.45); }
+  50% { box-shadow: 0 0 0 7px rgba(52,211,153,0), 0 0 16px 5px rgba(52,211,153,.65); }
+}
+@keyframes sf-live-ring {
+  0% { transform: scale(1); opacity: .65; }
+  70%, 100% { transform: scale(2.9); opacity: 0; }
+}
+@keyframes sf-accent-drift {
+  from { background-position: 0% 50%; }
+  to { background-position: 220% 50%; }
+}
+@keyframes sf-kpi-shimmer {
+  0% { transform: translateX(-170%) skewX(-18deg); opacity: 0; }
+  8% { opacity: 1; }
+  30% { transform: translateX(280%) skewX(-18deg); opacity: 1; }
+  38%, 100% { transform: translateX(280%) skewX(-18deg); opacity: 0; }
+}
+@keyframes sf-icon-breathe {
+  from { transform: scale(1); box-shadow: 0 0 0 0 rgba(99,102,241,0); }
+  to { transform: scale(1.07); box-shadow: 0 0 0 5px rgba(99,102,241,.13); }
+}
+@keyframes sf-ring-spin { to { transform: rotate(360deg); } }
+@keyframes sf-brand-float {
+  from { transform: translateY(-1.5px) rotate(-2deg); }
+  to { transform: translateY(1.5px) rotate(2deg); }
+}
+@keyframes sf-legend-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.45); opacity: .65; }
+}
+
+/* Indikator Live: titik lebih besar + halo + cincin membesar */
+.online-dot, .green-circle {
+  position: relative; width: 9px; height: 9px; flex: 0 0 auto;
+  animation: sf-live-halo 2.2s ease-in-out infinite;
+}
+.online-dot::after, .green-circle::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  border: 2px solid rgba(52,211,153,.8); pointer-events: none;
+  animation: sf-live-ring 2.2s ease-out infinite;
+}
+.sidebar-bottom { color: #a7e8c8; font-weight: 600; }
+
+/* Logo sidebar melayang sangat pelan */
+.brand img { animation: sf-brand-float 5.2s ease-in-out infinite alternate; }
+
+/* Kartu KPI: garis aksen atas mengalir + shimmer menyapu bergantian */
+.kpi-card { overflow: hidden; isolation: isolate; }
+.kpi-card::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; z-index: 2;
+  background: linear-gradient(90deg, #6366f1, #34d399, #f59e0b, #6366f1);
+  background-size: 220% 100%; pointer-events: none;
+  animation: sf-accent-drift 7s linear infinite;
+}
+.kpi-card::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 55%; z-index: 1;
+  background: linear-gradient(100deg, transparent, rgba(99,102,241,.17) 42%, rgba(52,211,153,.16) 58%, transparent);
+  pointer-events: none; opacity: 0;
+  animation: sf-kpi-shimmer 7.5s ease-in-out infinite;
+}
+.kpi-grid .kpi-card:nth-child(2)::after { animation-delay: -1.9s; }
+.kpi-grid .kpi-card:nth-child(3)::after { animation-delay: -3.8s; }
+.kpi-grid .kpi-card:nth-child(4)::after { animation-delay: -5.7s; }
+.kpi-grid .kpi-card:nth-child(2)::before { animation-delay: -1.75s; }
+.kpi-grid .kpi-card:nth-child(3)::before { animation-delay: -3.5s; }
+.kpi-grid .kpi-card:nth-child(4)::before { animation-delay: -5.25s; }
+
+/* Ikon KPI bernapas bergantian */
+.kpi-icon { animation: sf-icon-breathe 4.6s ease-in-out infinite alternate; }
+.kpi-grid .kpi-card:nth-child(2) .kpi-icon { animation-delay: -1.15s; }
+.kpi-grid .kpi-card:nth-child(3) .kpi-icon { animation-delay: -2.3s; }
+.kpi-grid .kpi-card:nth-child(4) .kpi-icon { animation-delay: -3.45s; }
+
+/* Panel chart: garis aksen atas mengalir berlawanan arah, data tetap diam */
+.chart-panel, .category-panel { position: relative; overflow: hidden; }
+.chart-panel::before, .category-panel::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; z-index: 2;
+  background: linear-gradient(90deg, #f59e0b, #6366f1, #34d399, #f59e0b);
+  background-size: 220% 100%; pointer-events: none;
+  animation: sf-accent-drift 9s linear infinite reverse;
+}
+.chart-legend .dot { animation: sf-legend-pulse 2.8s ease-in-out infinite; }
+.chart-legend span:nth-child(2) .dot { animation-delay: -1.4s; }
+
+/* Cincin aksen di sekeliling doughnut berputar lambat (canvas tidak ikut) */
+.doughnut-wrap::before {
+  content: ""; position: absolute; inset: -8px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(from 0deg, transparent 0 58%, rgba(52,211,153,.85) 76%, rgba(99,102,241,.9) 88%, transparent 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  animation: sf-ring-spin 9s linear infinite;
+}
+
+/* Hormat preferensi gerak: ambient mati total (bukan sekadar dipercepat) */
+@media (prefers-reduced-motion: reduce) {
+  .online-dot, .green-circle, .online-dot::after, .green-circle::after,
+  .brand img, .kpi-card::before, .kpi-card::after, .kpi-icon,
+  .chart-panel::before, .category-panel::before, .chart-legend .dot,
+  .doughnut-wrap::before { animation: none !important; }
+  .kpi-card::after { opacity: 0 !important; }
+}
