@@ -95,6 +95,11 @@ def rupiah(value):
     return "Rp " + f"{int(value or 0):,}".replace(",", ".")
 
 
+def wib_time(value):
+    """Waktu DB disimpan UTC; tampilkan sebagai WIB untuk staf toko."""
+    return (value + timedelta(hours=7)).strftime("%d %b, %H.%M")
+
+
 def parse_nonnegative(value: str | None, label: str, *, minimum: int = 0) -> int:
     try:
         if value is None or not str(value).strip() or any(c in str(value) for c in (".", ",", "e", "E")):
@@ -142,6 +147,7 @@ def create_app(test_config=None):
         app.config.update(test_config)
     db.init_app(app)
     app.jinja_env.filters["rupiah"] = rupiah
+    app.jinja_env.filters["wib_time"] = wib_time
     # Di balik Nginx (reverse proxy), IP pengunjung asli ada di
     # X-Forwarded-For; ProxyFix x_for=1 mengambil nilai TERAKHIR yang
     # ditambahkan Nginx, bukan nilai pertama yang bisa dipalsukan klien
@@ -218,18 +224,17 @@ def create_app(test_config=None):
 
     @app.after_request
     def security_headers(response):
-        # S-3: header keamanan dasar. CSP opsi A: izinkan CDN tepercaya
-        # (Chart.js, Lucide, Google Fonts) agar grafik/ikon/font tetap jalan.
+        # S-3: header keamanan dasar. Chart.js & Lucide dilayani lokal;
+        # hanya Google Fonts yang masih dari CDN.
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         if os.getenv("RENDER") or os.getenv("FLASK_ENV") == "production":
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-        # CSP dipersempit ke path CDN yang benar-benar dipakai (temuan
-        # pentest #5: dulu seluruh host unpkg.com diizinkan).
+        # CSP: script hanya dari origin sendiri (Chart.js/Lucide lokal).
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' https://cdn.jsdelivr.net/npm/chart.js@4.4.7/ https://unpkg.com/lucide@0.468.0/; "
+            "script-src 'self'; "
             "style-src 'self' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com; "
             "img-src 'self' data:; connect-src 'self'; "
@@ -272,7 +277,7 @@ def create_app(test_config=None):
                 session["user_id"] = account.id
                 session["csrf_token"] = secrets.token_urlsafe(32)
                 session.permanent = True
-                flash("Selamat datang kembali!", "success")
+                flash("Sudah masuk. Cek stok yang menipis dulu, ya.", "success")
                 return redirect(url_for("dashboard"))
             record_failed_login(attempt_key)
             flash("Email atau password tidak sesuai.", "danger")
@@ -305,7 +310,7 @@ def create_app(test_config=None):
         session["user_id"] = demo.id
         session["csrf_token"] = secrets.token_urlsafe(32)
         session.permanent = True
-        flash("Selamat datang di demo StockFlow!", "success")
+        flash("Demo StockFlow dibuka. Datanya contoh sparepart dan direset tiap hari.", "success")
         return redirect(url_for("dashboard"))
 
     @app.post("/logout")
@@ -573,23 +578,93 @@ def create_app(test_config=None):
             demo = User(name="Admin Demo", email=demo_email, password_hash=generate_password_hash(demo_password))
             db.session.add(demo)
             db.session.flush()
+        # Data demo sengaja tidak seragam: jumlah, jam kerja WIB, dan
+        # catatan mutasi berbeda-beda seperti buku stok toko sparepart.
+        # Format mutasi: (jenis, jumlah, hari_lalu, jam_wib, menit, catatan).
         examples = [
-            ("KNP-R9", "Knalpot Racing R9", "Knalpot", 1750000, 15, 5),
-            ("SPN-CNC", "Spion CNC Universal", "Spion", 250000, 3, 5),
-            ("CVR-V125", "Cover Radiator Vario 125", "Cover & Body", 180000, 4, 5),
-            ("HND-RCB", "Handgrip RCB", "Aksesoris", 135000, 12, 8),
-            ("LMP-LED", "Lampu LED Projie", "Elektrikal", 320000, 24, 8),
-            ("BRK-CNC", "Handle Rem CNC", "Aksesoris", 175000, 9, 5),
-            ("FLR-MTX", "Filter Udara Racing", "Mesin", 115000, 18, 6),
-            ("KPL-VAR", "Kampas Kopling Vario", "Mesin", 290000, 7, 5),
+            ("KNP-R9", "Knalpot Racing R9", "Knalpot", 1750000, 15, 5, [
+                ("in", 18, 12, 9, 12, "Kiriman distributor"),
+                ("out", 1, 9, 14, 5, "Penjualan bengkel"),
+                ("out", 2, 4, 10, 37, "Penjualan online"),
+            ]),
+            ("SPN-CNC", "Spion CNC Universal", "Spion", 250000, 3, 5, [
+                ("in", 10, 11, 8, 48, "Kiriman distributor"),
+                ("out", 4, 8, 13, 21, "Penjualan bengkel"),
+                ("out", 2, 3, 16, 2, "Penjualan online"),
+                ("out", 1, 1, 9, 44, "Penjualan bengkel"),
+            ]),
+            ("CVR-V125", "Cover Radiator Vario 125", "Cover & Body", 180000, 4, 5, [
+                ("in", 9, 10, 10, 15, "Kiriman distributor"),
+                ("out", 3, 6, 11, 28, "Penjualan bengkel"),
+                ("out", 2, 2, 15, 17, "Penjualan online"),
+            ]),
+            ("HND-RCB", "Handgrip RCB", "Aksesoris", 135000, 12, 8, [
+                ("in", 20, 12, 13, 36, "Kiriman distributor"),
+                ("out", 5, 7, 9, 51, "Penjualan bengkel"),
+                ("out", 3, 2, 10, 9, "Penjualan online"),
+            ]),
+            ("LMP-LED", "Lampu LED Projie", "Elektrikal", 320000, 24, 8, [
+                ("in", 30, 11, 15, 4, "Kiriman distributor"),
+                ("out", 4, 5, 13, 47, "Penjualan bengkel"),
+                ("out", 2, 1, 16, 31, "Penjualan bengkel"),
+            ]),
+            ("BRK-CNC", "Handle Rem CNC", "Aksesoris", 175000, 9, 5, [
+                ("in", 14, 9, 9, 27, "Kiriman distributor"),
+                ("out", 2, 6, 15, 42, "Penjualan online"),
+                ("out", 3, 3, 10, 56, "Penjualan bengkel"),
+            ]),
+            ("FLR-MTX", "Filter Udara Racing", "Mesin", 115000, 18, 6, [
+                ("in", 24, 10, 8, 39, "Kiriman distributor"),
+                ("out", 4, 4, 14, 18, "Penjualan bengkel"),
+                ("out", 2, 1, 11, 23, "Penjualan online"),
+            ]),
+            ("KPL-VAR", "Kampas Kopling Vario", "Mesin", 290000, 7, 5, [
+                ("in", 16, 12, 10, 44, "Kiriman distributor"),
+                ("out", 6, 8, 10, 31, "Penjualan bengkel"),
+                ("out", 2, 5, 16, 12, "Penjualan online"),
+                ("out", 1, 2, 9, 18, "Penjualan bengkel"),
+            ]),
+            ("OLI-1040", "Oli Mesin 10W-40 1L", "Mesin", 68000, 21, 10, [
+                ("in", 36, 13, 9, 5, "Kiriman distributor"),
+                ("out", 9, 7, 15, 26, "Penjualan bengkel"),
+                ("out", 6, 3, 13, 14, "Penjualan bengkel"),
+            ]),
+            ("BSI-NGK", "Busi NGK CPR9EA", "Elektrikal", 42000, 16, 10, [
+                ("in", 28, 11, 11, 41, "Kiriman distributor"),
+                ("out", 7, 6, 10, 22, "Penjualan bengkel"),
+                ("out", 5, 2, 14, 49, "Penjualan online"),
+            ]),
+            ("KRM-DPN", "Kampas Rem Depan Beat", "Rem", 55000, 6, 6, [
+                ("in", 15, 10, 13, 8, "Kiriman distributor"),
+                ("out", 5, 5, 9, 37, "Penjualan bengkel"),
+                ("out", 4, 1, 15, 6, "Penjualan bengkel"),
+            ]),
+            ("BAN-9014", "Ban Luar 90/80-14", "Ban", 235000, 8, 4, [
+                ("in", 12, 12, 15, 52, "Kiriman distributor"),
+                ("out", 2, 7, 11, 11, "Penjualan bengkel"),
+                ("out", 2, 3, 16, 24, "Penjualan online"),
+            ]),
         ]
         now = datetime.utcnow()
-        for idx, (sku, name, category, price, stock, min_stock) in enumerate(examples):
-            product = Product(user_id=demo.id, sku=sku, name=name, category=category, price=price, stock=stock, min_stock=min_stock, created_at=now - timedelta(days=idx + 1))
+        for idx, (sku, name, category, price, stock, min_stock, movements) in enumerate(examples):
+            product = Product(user_id=demo.id, sku=sku, name=name, category=category, price=price, stock=stock, min_stock=min_stock, created_at=now - timedelta(days=13 - (idx % 5), hours=idx % 4))
             db.session.add(product)
             db.session.flush()
-            db.session.add(StockMovement(user_id=demo.id, product_id=product.id, kind="in", quantity=stock + 3, before_stock=0, after_stock=stock + 3, note="Pengadaan awal", created_at=now - timedelta(days=12 - idx)))
-            db.session.add(StockMovement(user_id=demo.id, product_id=product.id, kind="out", quantity=3, before_stock=stock + 3, after_stock=stock, note="Penjualan contoh", created_at=now - timedelta(days=(idx % 7) + 1)))
+            running = 0
+            for kind, quantity, days_ago, hour_wib, minute, note in movements:
+                before = running
+                running += quantity if kind == "in" else -quantity
+                # Jam di atas adalah WIB; DB menyimpan UTC (WIB - 7 jam).
+                created = (now - timedelta(days=days_ago)).replace(
+                    hour=hour_wib, minute=minute, second=0, microsecond=0
+                ) - timedelta(hours=7)
+                db.session.add(StockMovement(
+                    user_id=demo.id, product_id=product.id, kind=kind,
+                    quantity=quantity, before_stock=before, after_stock=running,
+                    note=note, created_at=created,
+                ))
+            if running != stock:
+                raise RuntimeError(f"Seed {sku} tidak cocok: {running} != {stock}")
         db.session.commit()
         click.echo("Database dan data demo berhasil dibuat.")
         if demo_password == DEMO_PASSWORD_DEFAULT:

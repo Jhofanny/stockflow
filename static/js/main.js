@@ -34,7 +34,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Angka KPI/doughnut menghitung naik sekali; teks akhir persis dari server,
   // tabular-nums menjaga lebar kolom tetap. Tanpa JS angka tampil utuh.
   if (!reduceMotion) {
-    document.querySelectorAll('.kpi-value, .doughnut-center strong, .preview-stats strong').forEach(el => {
+    document.querySelectorAll('.kpi-value, .doughnut-center strong, .rack-stock strong').forEach(el => {
       const node = [...el.childNodes].find(n => n.nodeType === 3 && /\d/.test(n.textContent));
       if (!node) return;
       const finalText = node.textContent, target = parseInt(finalText.replace(/[^\d]/g, ''), 10);
@@ -77,12 +77,13 @@ document.addEventListener('DOMContentLoaded', () => {
   function renderCharts() {
     if (!window.Chart) { const stockCanvas = document.getElementById('stockChart'); if (stockCanvas) stockCanvas.hidden = true; const fallback = document.querySelector('#stockChartFallback'); if (fallback) fallback.hidden = false; return; }
     window.Chart.defaults.font.family = "'Plus Jakarta Sans', system-ui, sans-serif";
+    window.Chart.defaults.font.weight = 500;
     const stock = document.getElementById('stockChart');
     if (stock) {
       const ctx = stock.getContext('2d');
       new Chart(stock, { type: 'line', data: { labels: chartData.labels, datasets: [
-        {label:'Stok Masuk',data:chartData.incoming,borderColor:'#17203a',backgroundColor:'rgba(23,32,58,.06)',borderWidth:2.5,tension:.42,pointRadius:2,pointHoverRadius:5,fill:true},
-        {label:'Stok Keluar',data:chartData.outgoing,borderColor:'#d97706',backgroundColor:'rgba(217,119,6,.06)',borderWidth:2.5,tension:.42,pointRadius:2,pointHoverRadius:5,fill:true}
+        {label:'Stok Masuk',data:chartData.incoming,borderColor:'#17203a',backgroundColor:'rgba(23,32,58,.06)',borderWidth:2.5,tension:.25,pointRadius:2,pointHoverRadius:5,fill:true},
+        {label:'Stok Keluar',data:chartData.outgoing,borderColor:'#d97706',backgroundColor:'rgba(217,119,6,.06)',borderWidth:2.5,tension:.25,pointRadius:2,pointHoverRadius:5,fill:true}
       ]}, options: {responsive:true,maintainAspectRatio:false,animation:{duration:750,easing:'easeOutQuart'},interaction:{intersect:false,mode:'index'},plugins:{legend:{display:false},tooltip:{backgroundColor:'#17203a',padding:12,titleFont:{size:10},bodyFont:{size:11}}},scales:{x:{grid:{display:false},border:{display:false},ticks:{color:'#6b7280',font:{size:9},maxTicksLimit:7}},y:{beginAtZero:true,border:{display:false},grid:{color:'#ececea'},ticks:{color:'#6b7280',font:{size:9},precision:0}}}} });
     }
     const cat = document.getElementById('categoryChart');
